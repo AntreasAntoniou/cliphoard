@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.14
 """Run the app's real search backends against public and generated fixtures."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -16,6 +17,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 FIXTURES = HERE / "fixtures.json"
 REPORT_PREFIX = "CLIPHOARD_BENCH "
+GROUPS = {
+    "exact": {"exact-ocr-files"},
+    "text": {"hashing", "open-ogma-micro-1024", "open-ogma-micro-384",
+             "open-ogma-small-1024", "open-ogma-small-384", "all-MiniLM-L6-v2"},
+    "openvision": {"openvision-pictures"},
+    "gemma": {"gemma-runtime", "gemma-text", "gemma-pictures", "gemma-audio-video"},
+    "speech": {"whisper-small", "whisper-largeV3", "whisper-turbo"},
+}
 
 
 def command(*args: str, timeout: int = 60) -> None:
@@ -37,8 +46,8 @@ def prepare(directory: Path) -> dict[str, str]:
     def ffmpeg(*args: str) -> None:
         command(transcoder, "-v", "error", "-y", *args)
 
-    for photo in config["pictures"]:
-        filename, url, digest = (photo[key] for key in ("file", "url", "sha256"))
+    for asset in config["pictures"] + config["sounds"]:
+        filename, url, digest = (asset[key] for key in ("file", "url", "sha256"))
         target = directory / filename
         if not target.exists():
             partial = target.with_suffix(target.suffix + ".part")
@@ -68,6 +77,9 @@ def prepare(directory: Path) -> dict[str, str]:
             aiff.unlink(missing_ok=True)
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=1200:sample_rate=16000:duration=4",
            "-c:a", "pcm_s16le", str(directory / "tone.wav"))
+    for sound in config["sounds"]:
+        ffmpeg("-i", str(directory / sound["file"]), "-af", "apad=whole_dur=4", "-t", "4",
+               "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(directory / f"{sound['id']}.wav"))
     for video in config["videos"]:
         ident, picture, audio = (video[key] for key in ("id", "picture", "audio"))
         # Several shots per fixture, with the subject in the middle. The unhelpful
@@ -87,6 +99,7 @@ def main() -> int:
     parser.add_argument("--models-root", required=True, type=Path, help="Separate directory for coreml, gemma and speech")
     parser.add_argument("--download-models", action="store_true", help="Allow the production loaders to acquire pinned assets")
     parser.add_argument("--cells", help="Comma-separated groups: text, openvision, gemma, speech, exact")
+    parser.add_argument("--reuse-media", type=Path, help="Use fixture bytes sealed by a prior report.json")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     run = args.work_dir.resolve()
@@ -94,9 +107,28 @@ def main() -> int:
     for directory in (run, models):
         if directory.is_relative_to(REPO):
             parser.error("Use scratch directories outside the source checkout.")
+    selected = set(args.cells.split(",")) if args.cells else set(GROUPS)
+    if not selected or not selected <= GROUPS.keys():
+        parser.error("Unrecognized benchmark group.")
+    required = set().union(*(GROUPS[group] for group in selected))
+    if (run / "benchmark.log").exists() or (run / "report.json").exists():
+        parser.error("Choose a new run directory to preserve the previous evidence.")
     run.mkdir(parents=True, exist_ok=True)
     media = run / "media"
-    hashes = prepare(media)
+    manifest_hash = sha256(FIXTURES)
+    if args.reuse_media:
+        prior = args.reuse_media.resolve()
+        previous = json.loads((prior / "report.json").read_bytes())
+        if previous["manifest_sha256"] != manifest_hash:
+            parser.error("Fixture manifest differs from the prior run.")
+        media.mkdir()
+        hashes = previous["fixture_sha256"]
+        for name, digest in hashes.items():
+            if Path(name).name != name or sha256(prior / "media" / name) != digest:
+                parser.error(f"Frozen fixture differs: {name}")
+            shutil.copyfile(prior / "media" / name, media / name)
+    else:
+        hashes = prepare(media)
     if args.prepare_only:
         return 0
 
@@ -104,9 +136,14 @@ def main() -> int:
     env.update(CLIPHOARD_BENCH_MANIFEST=str(FIXTURES), CLIPHOARD_BENCH_MEDIA=str(media),
                CLIPHOARD_BENCH_MODELS=str(models), CLIPHOARD_BENCH_CELLS=args.cells or "",
                CLIPHOARD_BENCH_DOWNLOAD="1" if args.download_models else "0")
+    def git(*options: str) -> str:
+        return subprocess.check_output(["git", *options], cwd=REPO, text=True).strip()
+
+    source = git("rev-parse", "HEAD")
+    dirty = bool(git("status", "--porcelain"))
     results = []
     # Separate run directory per attempt. Keep original stdout and per-cell adverse results.
-    with (run / "benchmark.log").open("x") as log:
+    with (run / "benchmark.log").open("x", buffering=1) as log:
         process = subprocess.Popen(
             ["swift", "test", "--build-system", "swiftbuild", "--filter", "NativeSearchBenchmarkTests"],
             cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -120,19 +157,34 @@ def main() -> int:
                     results.append(result)
                     print(f"{result['cell']}: {result['status']}", flush=True)
         exit_code = process.returncode
-    git = lambda *options: subprocess.check_output(["git", *options], cwd=REPO, text=True).strip()
+    restored_exit = None
+    if not exit_code and "openvision" in selected:
+        with (run / "restored-picture-search.log").open("x") as log:
+            restored_exit = subprocess.run(
+                ["swift", "test", "--build-system", "swiftbuild", "--skip-build", "--filter", "RestoredPictureSearchTests"],
+                cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT, check=False,
+            ).returncode
+        print(f"Restored picture search: {'pass' if restored_exit == 0 else 'FAIL'}", flush=True)
+
+    counts = Counter(row["cell"] for row in results)
+    missing = sorted(required - counts.keys())
+    unexpected = sorted(counts.keys() - required)
+    repeated = sorted(name for name, count in counts.items() if count != 1)
+    source_changed = source != git("rev-parse", "HEAD") or dirty != bool(git("status", "--porcelain"))
     report = {
-        "schema": 1, "source": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain")),
+        "schema": 1, "source": source, "dirty": dirty, "source_changed_during_run": source_changed,
         "platform": subprocess.check_output(["/usr/bin/sw_vers"], text=True).strip(),
-        "manifest_sha256": sha256(FIXTURES), "fixture_sha256": hashes,
-        "requested": args.cells or "all", "test_exit_code": exit_code, "cells": results,
+        "manifest_sha256": manifest_hash, "fixture_sha256": hashes,
+        "requested": sorted(selected), "test_exit_code": exit_code, "restored_picture_search_exit_code": restored_exit, "cells": results,
+        "missing_cells": missing, "unexpected_cells": unexpected, "repeated_cells": repeated,
     }
     with (run / "report.json").open("x") as file:
         json.dump(report, file, indent=2, allow_nan=False)
         file.write("\n")
-    if not results:
-        print("No benchmark results. See benchmark.log.", file=sys.stderr)
-    return exit_code or (1 if not results or any(row["status"] != "measured" for row in results) else 0)
+    if missing or unexpected or repeated:
+        print(f"Incomplete matrix: missing={missing}, unexpected={unexpected}, repeated={repeated}", file=sys.stderr)
+    return exit_code or restored_exit or int(bool(missing or unexpected or repeated or source_changed
+                                 or any(row["status"] != "measured" for row in results)))
 
 
 if __name__ == "__main__":

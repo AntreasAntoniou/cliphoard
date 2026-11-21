@@ -1039,7 +1039,8 @@ final class ClipStore: ObservableObject {
         imageModelTicket = UUID(); imageModelTask?.cancel()
         imageModelState = .notInstalled("OpenVision")
     }
-    func prepareImageSearchModel(allowDownload: Bool = true, restoring: Bool = false) {
+    func prepareImageSearchModel(allowDownload: Bool = true, restoring: Bool = false,
+                                 root: URL = ModelAssets.storeDir) {
         guard Self.imageUnderstandingAllowed(entitlement), !safeMode, storageComplete, !imageModelPreparing else { return }
         imageModelPreparing = true
         let ticket = UUID(); imageModelTicket = ticket
@@ -1048,9 +1049,9 @@ final class ClipStore: ObservableObject {
             defer { imageModelPreparing = false; imageModelTask = nil }
             do {
                 if restoring {
-                    try await ModelAssets.restoreCachedAsync("openvision-tiny-p8")
+                    try await ModelAssets.restoreCachedAsync("openvision-tiny-p8", root: root)
                 } else {
-                try await ModelAssets.ensureImageModels(allowDownload: allowDownload) { [weak self] progress in
+                try await ModelAssets.ensureImageModels(allowDownload: allowDownload, root: root) { [weak self] progress in
                     Task { @MainActor [weak self] in
                         guard let self, self.imageModelTicket == ticket, self.imageModelPreparing,
                               Self.imageUnderstandingAllowed(self.entitlement), !self.safeMode else { return }
@@ -1069,7 +1070,9 @@ final class ClipStore: ObservableObject {
                 installCLIP(model)
                 ModelRestorationPreferences.completed(.pictures)
                 imageModelState = .ready(signature: CLIPEmbedder.signature)
-                if !restoring { scheduleImageUnderstanding() }
+                // The startup OCR pass may finish before the restored tower is ready.
+                // Resume pixel indexing for existing pictures even when setup required no download.
+                scheduleImageUnderstanding()
             } catch {
                 guard imageModelTicket == ticket, !Task.isCancelled else { return }
                 imageModelState = .failed("OpenVision", message: "Couldn’t prepare image search. Check your connection and available storage, then try again.")

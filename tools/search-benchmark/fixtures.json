@@ -51,7 +51,10 @@
     {"id": "tower", "file": "namsan.png", "url": "https://raw.githubusercontent.com/google-gemma/cookbook/main/apps/sample-data/namsan.png", "sha256": "1806f6ebdaeeb2be326623f30d2716956aaa3149a6cae565e3753bd798e009a1"},
     {"id": "kitchen", "file": "kitchen_painting.jpg", "url": "https://raw.githubusercontent.com/google-gemma/cookbook/main/apps/sample-data/kitchen_painting.jpg", "sha256": "fe4499f5da92938ab3dd7fd1eb6c8ac24df650c317982f6affa8778702b3aeed"},
     {"id": "coffee", "file": "coffee.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/coffee.png", "sha256": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7"},
-    {"id": "rocket", "file": "rocket.jpg", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/rocket.jpg", "sha256": "c2dd0de7c538df8d111e479619b129464d0269d0ae5fd18ca91d33a7fdfea95c"}
+    {"id": "rocket", "file": "rocket.jpg", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/rocket.jpg", "sha256": "c2dd0de7c538df8d111e479619b129464d0269d0ae5fd18ca91d33a7fdfea95c"},
+    {"id": "horse", "file": "horse.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/horse.png", "sha256": "c7fb60789fe394c485f842291ea3b21e50d140f39d6dcb5fb9917cc178225455"},
+    {"id": "moon", "file": "moon.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/moon.png", "sha256": "78739619d11f7eb9c165bb5d2efd4772cee557812ec847532dbb1d92ef71f577"},
+    {"id": "grass", "file": "grass.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/grass.png", "sha256": "b6b6022426b38936c43a4ac09635cd78af074e90f42ffa8227ac8b7452d39f89"}
   ],
   "pictureQueries": [
     {"id": "cat", "text": "cat", "relevant": ["cat-close", "cats-sofa"]},
@@ -62,7 +65,12 @@
     {"id": "coffee", "text": "a cup of coffee", "relevant": ["coffee"]},
     {"id": "miss-snow", "text": "snowy ski slope", "relevant": []},
     {"id": "miss-fish", "text": "an underwater jellyfish", "relevant": []},
-    {"id": "miss-bike", "text": "a red bicycle", "relevant": []}
+    {"id": "miss-bike", "text": "a red bicycle", "relevant": []},
+    {"id": "horse", "text": "silhouette of a horse", "relevant": ["horse"]},
+    {"id": "moon", "text": "craters on the surface of the moon", "relevant": ["moon"]},
+    {"id": "grass", "text": "close-up texture of a patch of grass", "relevant": ["grass"]},
+    {"id": "miss-lion", "text": "a lion resting on the savannah", "relevant": []},
+    {"id": "miss-guitar", "text": "an acoustic guitar beside a chair", "relevant": []}
   ],
   "speech": [
     {"id": "cat-voice", "text": "The tabby cat needs a veterinary appointment next Friday."},
@@ -74,7 +82,10 @@
     {"id": "speech-bridge", "text": "someone describing a walk across a bridge", "relevant": ["bridge-voice"]},
     {"id": "speech-coffee", "text": "instructions for making coffee", "relevant": ["coffee-voice"]},
     {"id": "tone", "text": "a high pitched electronic tone", "relevant": ["tone"]},
-    {"id": "sound-absent", "text": "heavy rain and thunder outside", "relevant": []}
+    {"id": "sound-absent", "text": "heavy rain and thunder outside", "relevant": []},
+    {"id": "meowing", "text": "a cat meowing", "relevant": ["meow"]},
+    {"id": "barking", "text": "a dog barking loudly", "relevant": ["bark"]},
+    {"id": "sound-absent-2", "text": "a train horn and metallic squealing", "relevant": []}
   ],
   "videos": [
     {"id": "cat-video", "picture": "cat-close", "audio": "cat-voice"},
@@ -85,6 +96,18 @@
     {"id": "frame-cat", "text": "a video showing a cat", "relevant": ["cat-video"]},
     {"id": "frame-dog", "text": "a white dog standing on grass", "relevant": ["dog-video"]},
     {"id": "frame-bridge", "text": "a red suspension bridge", "relevant": ["bridge-video"]},
-    {"id": "frame-absent", "text": "an underwater shark", "relevant": []}
+    {"id": "frame-absent", "text": "an underwater shark", "relevant": []},
+    {"id": "frame-absent-2", "text": "a person riding a bicycle at night", "relevant": []}
+  ],
+  "sounds": [
+    {"id": "meow", "file": "meow.ogg", "url": "https://upload.wikimedia.org/wikipedia/commons/3/31/Felis_silvestris_catus.ogg", "sha256": "f66e7a49fe157ae1b2ac757d7a04204eb455242bef4ee27676d8288df9e0795d", "source": "https://commons.wikimedia.org/wiki/File:Felis_silvestris_catus.ogg", "license": "CC-BY-SA-2.5"},
+    {"id": "bark", "file": "bark.ogg", "url": "https://upload.wikimedia.org/wikipedia/commons/5/58/Barking_of_a_dog_2.ogg", "sha256": "d4e62e278cc0d7c9e502b7cb0041cdffb2b2dde31f1dba1016bb9f3866c03c27", "source": "https://commons.wikimedia.org/wiki/File:Barking_of_a_dog_2.ogg", "license": "CC-BY-SA-3.0"}
+  ],
+  "tagQueries": [
+    {"id": "python-tag", "text": "python", "relevant": ["python-error"]},
+    {"id": "shell-tag", "text": "shell", "relevant": ["shell-cat"]},
+    {"id": "error-tag", "text": "error", "relevant": ["python-error"]},
+    {"id": "invoice-tag", "text": "invoice", "relevant": ["invoice"]},
+    {"id": "contract-tag", "text": "contract", "relevant": ["rent"]}
   ]
 }

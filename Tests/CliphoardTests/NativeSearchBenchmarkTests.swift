@@ -20,9 +20,11 @@ final class NativeSearchBenchmarkTests: XCTestCase {
     struct Corpus: Decodable {
         let documents: [Document]
         let textQueries: [Query]
+        let tagQueries: [Query]
         let pictures: [Picture]
         let pictureQueries: [Query]
         let speech: [Document]
+        let sounds: [Picture]
         let soundQueries: [Query]
         let videos: [Video]
         let videoQueries: [Query]
@@ -35,7 +37,7 @@ final class NativeSearchBenchmarkTests: XCTestCase {
     private var download = false
     private var groups: Set<String> = []
     private let clock = ContinuousClock()
-    private enum Failure: Error { case invalidVector, missingFixture, unexpectedFixture, invalidMeasurement }
+    private enum Failure: Error { case invalidVector, missingFixture, invalidMeasurement }
 
     func testBenchmark() async throws {
         guard let manifest = env["CLIPHOARD_BENCH_MANIFEST"], let media = env["CLIPHOARD_BENCH_MEDIA"],
@@ -49,6 +51,12 @@ final class NativeSearchBenchmarkTests: XCTestCase {
         groups = Set((env["CLIPHOARD_BENCH_CELLS"] ?? "").split(separator: ",").map(String.init))
         let valid: Set<String> = ["text", "openvision", "gemma", "speech", "exact"]
         XCTAssertTrue(groups.isSubset(of: valid), "Unknown benchmark groups")
+        let defaults = UserDefaults.standard
+        let keyValues: [String: Any] = ["activeBasket": "general", "overlayBaskets": [String](),
+                                       "tagAssignmentThreshold": 0.28]
+        let prior = keyValues.keys.map { ($0, defaults.object(forKey: $0)) }
+        for (key, value) in keyValues { defaults.set(value, forKey: key) }
+        defer { for (key, value) in prior { defaults.set(value, forKey: key) } }
         if wants("exact") { await run("exact-ocr-files") { try self.exact() } }
         if wants("text") {
             for level in DeepSearchLevel.allCases where level != .gemma2 {
@@ -64,11 +72,24 @@ final class NativeSearchBenchmarkTests: XCTestCase {
             }
         }
         if wants("openvision") { await run("openvision-pictures") { try await self.openVision() } }
-        if wants("gemma") {
+        if wants("gemma") || wants("speech") {
+            let engine: GemmaMediaEmbedder
+            let started = clock.now
             do {
-                let start = clock.now
-                let engine = try await prepareGemma()
-                emit(["cell": "gemma-runtime", "status": "measured", "elapsedMs": milliseconds(since: start)])
+                engine = try await prepareGemma()
+            } catch {
+                if wants("gemma") {
+                    for cell in ["gemma-runtime", "gemma-text", "gemma-pictures", "gemma-audio-video"] {
+                        recordError(cell, error: error)
+                    }
+                }
+                if wants("speech") {
+                    for model in MediaSpeechModel.allCases { recordError("whisper-\(model.rawValue)", error: error) }
+                }
+                return
+            }
+            if wants("gemma") {
+                emit(["cell": "gemma-runtime", "status": "measured", "elapsedMs": milliseconds(since: started)])
                 await run("gemma-text") {
                     let embedder = GemmaTextEmbedder(compute: { text, query in
                         if query { return try await engine.embedQuery(text) }
@@ -79,17 +100,13 @@ final class NativeSearchBenchmarkTests: XCTestCase {
                 }
                 await run("gemma-pictures") { try await self.gemmaPictures(engine) }
                 await run("gemma-audio-video") { try await self.gemmaMedia(engine) }
-                await engine.close()
-            } catch {
-                for cell in ["gemma-text", "gemma-pictures", "gemma-audio-video"] {
-                    recordError(cell, error: error)
+            }
+            if wants("speech") {
+                for model in MediaSpeechModel.allCases {
+                    await run("whisper-\(model.rawValue)") { try await self.speech(model, engine: engine) }
                 }
             }
-        }
-        if wants("speech") {
-            for model in MediaSpeechModel.allCases {
-                await run("whisper-\(model.rawValue)") { try await self.speech(model) }
-            }
+            await engine.close()
         }
     }
 
@@ -219,15 +236,31 @@ final class NativeSearchBenchmarkTests: XCTestCase {
             }
             rank("neural") { SemanticRanker.neural(query: q.text, items: items, embedder: model) }
             rank("smart") { SemanticRanker.smart(query: q.text, items: items, embedder: model) }
-            rank("tag") {
-                guard let tag = TagSpace.nearestTag(toQuery: q.text, embedder: model) else { return [] }
-                return items.filter {
-                    guard let vector = $0.embeddings[model.signature]?.vector else { return false }
-                    return ClipIndexer.tags(for: vector, embedder: model).contains(tag)
-                }
-            }
         }
-        return ["signature": model.signature, "indexMs": indexing,
+        // General intentionally has no model-derived tags. Use the actual
+        // specialist baskets for the category benchmark and keep text modes comparable.
+        let defaults = UserDefaults.standard
+        let overlays = defaults.object(forKey: "overlayBaskets")
+        defaults.set(["dev", "finance"], forKey: "overlayBaskets")
+        defer { defaults.set(overlays, forKey: "overlayBaskets") }
+        if let asyncModel = model as? GemmaTextEmbedder {
+            for tag in TagSpace.names { _ = try checked(await asyncModel.vector(tag), dimension: model.dimension) }
+        }
+        let classifications = items.map { item in
+            item.embeddings[model.signature].map { ClipIndexer.tags(for: $0.vector, embedder: model) } ?? []
+        }
+        for query in corpus.tagQueries {
+            let now = clock.now
+            if let asyncModel = model as? GemmaTextEmbedder {
+                _ = try checked(await asyncModel.vector(query.text, query: true), dimension: model.dimension)
+            }
+            let tag = TagSpace.nearestTag(toQuery: query.text, embedder: model)
+            let candidates = zip(items, classifications).compactMap { item, assigned in
+                tag.map(assigned.contains) == true ? ids[item.id] : nil
+            }
+            results["tag", default: []].append(.init(query: query, returned: candidates, milliseconds: milliseconds(since: now)))
+        }
+        return ["signature": model.signature, "indexMs": indexing, "tagBaskets": ["dev", "finance"],
                 "metrics": try results.mapValues { try report($0, candidates: corpus.documents.map(\.id)) }]
     }
 
@@ -235,7 +268,7 @@ final class NativeSearchBenchmarkTests: XCTestCase {
         try await ModelAssets.ensureImageModels(allowDownload: download, root: models.appendingPathComponent("coreml"))
         guard let model = CLIPEmbedder.load() else { throw Failure.invalidVector }
         let start = clock.now
-        let pictures = try corpus.pictures.enumerated().map { offset, picture -> ClipItem in
+        let pictures = try corpus.pictures.map { picture -> ClipItem in
             let item = ClipItem(kind: .image, text: "")
             let v = try checked(model.embed(imageData: bytes(picture.file)), dimension: CLIPEmbedder.dimension)
             item.embeddings[CLIPEmbedder.signature] = ModelEmbedding(vector: v)
@@ -256,6 +289,7 @@ final class NativeSearchBenchmarkTests: XCTestCase {
                 single.append(["query": query.id, "returned": sameImage.count])
             }
         }
+        try requireCatHit(rows)
         let reference = try checked(model.embed(imageData: bytes("reference.jpg")), dimension: CLIPEmbedder.dimension)
         let referenceHits = ClipStore.rankReferenceImages(queryVector: reference, items: pictures)
         let names = referenceHits.compactMap { ids[$0.0.id] }
@@ -298,9 +332,16 @@ final class NativeSearchBenchmarkTests: XCTestCase {
             let raw = pictures.sorted { SemanticRanker.cosine(vector, $0.1) > SemanticRanker.cosine(vector, $1.1) }.map { $0.0 }
             unfiltered.append(.init(query: query, returned: raw, milliseconds: milliseconds(since: now)))
         }
+        try requireCatHit(rows)
         return ["signature": GemmaMediaAssets.signature, "indexMs": indexMs,
                 "metrics": try report(rows, candidates: pictures.map { $0.0 }),
                 "rawCosineControl": try report(unfiltered, candidates: pictures.map { $0.0 })]
+    }
+
+    private func requireCatHit(_ rows: [ResultRow]) throws {
+        let cat = try XCTUnwrap(rows.first { $0.query.id == "cat" })
+        XCTAssertFalse(Set(cat.returned.prefix(3)).isDisjoint(with: cat.query.relevant),
+                       "The exact cat query must retrieve a cat photo in the first three results")
     }
 
     private func mediaEntry(id: UUID, filename: String, duration: Double, digest: String,
@@ -319,7 +360,7 @@ final class NativeSearchBenchmarkTests: XCTestCase {
         var clips: [ClipItem] = []
         var names: [UUID: String] = [:]
         var entries: [MediaSearchController.Entry] = []
-        let audioFiles = corpus.speech.map(\.id) + ["tone"]
+        let audioFiles = corpus.speech.map(\.id) + corpus.sounds.map(\.id) + ["tone"]
         let videoFiles = corpus.videos.map(\.id)
         for name in audioFiles + videoFiles {
             let filename = name + (videoFiles.contains(name) ? ".mp4" : ".wav")
@@ -364,6 +405,9 @@ final class NativeSearchBenchmarkTests: XCTestCase {
                 XCTAssertTrue(matches.allSatisfy { $0.modality == lane })
                 rows.append(.init(query: q, returned: matches.compactMap { names[$0.clipID] }, milliseconds: milliseconds(since: now)))
                 if let top = matches.first {
+                    if lane == .video, q.relevant.contains(names[top.clipID] ?? "") {
+                        XCTAssertTrue((0.8...3.8).contains(top.start), "A relevant image exists only during the middle shot")
+                    }
                     hits.append(["query": q.id, "clip": names[top.clipID]!, "start": top.start,
                                  "end": top.end, "score": top.score, "source": top.source])
                 }
@@ -381,17 +425,32 @@ final class NativeSearchBenchmarkTests: XCTestCase {
         let catText = ClipItem(kind: .text, text: "cat care")
         let talkingOrder = matches.filter { $0.modality == .audio }.map(\.clipID)
         let frameOrder = matches.filter { $0.modality == .video }.map(\.clipID)
+        var backgrounds: [[Float]] = []
+        for prompt in GemmaPictureRelevance.backgroundQueries { backgrounds.append(try await engine.embedQuery(prompt)) }
+        var imageRanks: [(UUID, Float)] = []
+        for picture in corpus.pictures {
+            let item = ClipItem(kind: .image, text: "")
+            names[item.id] = picture.id
+            clips.append(item)
+            let image = try await engine.embedImage(bytes(picture.file))
+            if let score = GemmaPictureRelevance.score(query: vector, image: image, backgrounds: backgrounds) {
+                imageRanks.append((item.id, score))
+            }
+        }
+        let pictureOrder = imageRanks.sorted { $0.1 > $1.1 }.map { $0.0 }
         let mixed = PanelViewModel.combineSearchResults(query: "cat", scoped: [catText] + clips,
-            lanes: [.text: [catText.id], .audio: talkingOrder, .video: frameOrder])
+            lanes: [.text: [catText.id], .images: pictureOrder, .audio: talkingOrder, .video: frameOrder])
         XCTAssertEqual(mixed.filter { $0.id == catText.id }.count, 1)
         XCTAssertEqual(Set(mixed.map(\.id)).count, mixed.count)
+        XCTAssertTrue(mixed.contains { names[$0.id] == "cat-close" || names[$0.id] == "cats-sofa" },
+                      "All search must retain picture-only matches")
         return ["signature": GemmaMediaAssets.signature, "indexMs": indexMs,
                 "audio": sound, "video": motion, "audioTopWindows": audioHits, "videoTopFrames": videoHits,
                 "mixedCatTop5": mixed.prefix(5).map { names[$0.id] ?? "cat-text" },
                 "mixedQueryMs": milliseconds(since: startQuery)]
     }
 
-    private func speech(_ model: MediaSpeechModel) async throws -> [String: Any] {
+    private func speech(_ model: MediaSpeechModel, engine: GemmaMediaEmbedder) async throws -> [String: Any] {
         let start = clock.now
         let transcriber = MediaSpeechTranscriber(modelsRoot: models.appendingPathComponent("speech"))
         try await transcriber.prepare(model: model, allowDownload: download)
@@ -399,6 +458,8 @@ final class NativeSearchBenchmarkTests: XCTestCase {
         var rows: [[String: Any]] = []
         var totalWords = 0
         var errors = 0
+        var entries: [MediaSearchController.Entry] = []
+        var names: [UUID: String] = [:]
         for fixture in corpus.speech + [.init(id: "cat-video", text: corpus.speech[0].text)] {
             let file = fixture.id + (fixture.id == "cat-video" ? ".mp4" : ".wav")
             let reader = try await MediaAssetDecoder(url: media.appendingPathComponent(file))
@@ -422,10 +483,37 @@ final class NativeSearchBenchmarkTests: XCTestCase {
                          "wordErrors": distance, "referenceWords": expected.count,
                          "audioSeconds": reader.metadata.duration, "elapsedMs": milliseconds(since: started),
                          "timestamps": segments.map { [$0.start, $0.end] }])
+            var passages: [MediaSearchController.SpeechPassage] = []
+            for segment in segments {
+                for chunk in MediaSearchController.textChunks(segment.text) {
+                    let vector = try checked(await engine.embedDocument(chunk), dimension: 768)
+                    passages.append(.init(start: segment.start, end: segment.end, text: chunk, vector: vector))
+                }
+            }
+            let id = UUID()
+            names[id] = fixture.id
+            entries.append(mediaEntry(id: id, filename: file, duration: reader.metadata.duration,
+                digest: reader.metadata.contentSHA256, vectors: [], passages: passages))
         }
         try await transcriber.unload()
+        let queries: [Query] = [
+            .init(id: "vet", text: "feline veterinary appointment", relevant: ["cat-voice", "cat-video"]),
+            .init(id: "sunset", text: "walk across a bridge before sunset", relevant: ["bridge-voice"]),
+            .init(id: "brewing", text: "how to make coffee with beans and hot water", relevant: ["coffee-voice"])
+        ]
+        var ranked: [ResultRow] = []
+        for query in queries {
+            let now = clock.now
+            let vector = try checked(await engine.embedQuery(query.text), dimension: 768)
+            let matches = MediaSearchController.rankEntries(entries, queryVector: vector, queryIsEmpty: false,
+                modalities: [.audio], imageBackgrounds: []).sorted { $0.score > $1.score }
+            XCTAssertTrue(matches.allSatisfy { $0.passage != nil })
+            ranked.append(.init(query: query, returned: matches.compactMap { names[$0.clipID] },
+                                milliseconds: milliseconds(since: now)))
+        }
         return ["artifact": model.variant, "prepareMs": prepareMs, "wordErrorRate": Double(errors) / Double(totalWords),
-                "wordErrors": errors, "referenceWords": totalWords, "clips": rows]
+                "wordErrors": errors, "referenceWords": totalWords, "clips": rows,
+                "transcriptSearch": try report(ranked, candidates: Array(names.values))]
     }
 
     private func words(_ text: String) -> [String] {
