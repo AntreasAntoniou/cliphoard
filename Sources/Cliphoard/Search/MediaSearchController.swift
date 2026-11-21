@@ -527,35 +527,8 @@ final class MediaSearchController: ObservableObject {
                 guard q.utf8.count <= 1024 else { status = "Use a search description shorter than 1,024 bytes."; return }
                 let vector = q.isEmpty ? [] : try await embedder.embedQuery(q); try admit(ticket)
                 guard token == queryEpoch else { return }
-                var found: [Match] = []
-                for entry in eligible where current(entry) {
-                    let hasVideo = entry.record.vectors.contains { $0.modality == .video }
-                    for modality in modalities where modality == .images || modality == .audio || modality == .video {
-                        if entry.stillImage && modality != .images { continue }
-                        if !entry.stillImage && modality == .images { continue }
-                        let moments = entry.record.vectors.filter {
-                            MediaScopePolicy.includes(moment: $0.modality, stillImage: entry.stillImage, scope: modality)
-                        }
-                        let speechAllowed = MediaScopePolicy.includesSpeech(stillImage: entry.stillImage, hasVideo: hasVideo, scope: modality)
-                        var best: Match?
-                        for moment in moments {
-                            let score: Float
-                            if !q.isEmpty && modality == .images {
-                                guard let relevant = GemmaPictureRelevance.score(query: vector, image: moment.vector, backgrounds: imageBackgrounds) else { continue }
-                                score = relevant
-                            } else { score = q.isEmpty ? 0 : Self.cosine(vector, moment.vector) }
-                            if best == nil || score > best!.score { best = Match(clipID: entry.clipID, start: moment.start, end: moment.end, score: score, source: entry.stillImage ? "Indexed picture · Gemma" : (modality == .video ? "Video frame" : "Audio track"), passage: nil, modality: modality) }
-                        }
-                        if speechAllowed {
-                            for passage in entry.passages {
-                                guard !SensitiveClipPolicy.requiresAuthentication(flags: Detectors.scan(text: passage.text, kind: .text, sourceApp: nil).flags) else { continue }
-                                let score = q.isEmpty ? 0 : Self.cosine(vector, passage.vector)
-                                if best == nil || score > best!.score { best = Match(clipID: entry.clipID, start: passage.start, end: passage.end, score: score, source: "Speech · " + (hasVideo ? "video" : "audio"), passage: passage.text, modality: modality) }
-                            }
-                        }
-                        if let best { found.append(best) }
-                    }
-                }
+                var found = Self.rankEntries(eligible.filter(current), queryVector: vector,
+                    queryIsEmpty: q.isEmpty, modalities: modalities, imageBackgrounds: imageBackgrounds)
                 if modalities.contains(.images), let store {
                     for item in store.items where item.kind == .image && visibleClip(item.id) != nil {
                         guard let value = item.embeddings[Self.clipboardImageSignature]?.vector, value.count == 768 else { continue }
@@ -572,6 +545,41 @@ final class MediaSearchController: ObservableObject {
             } catch { if token == queryEpoch { status = "Search is unavailable. Prepare the model and try again." } }
         }
     }
+    /// Rank entries after the caller has admitted them against current storage and privacy policy.
+    static func rankEntries(_ entries: [Entry], queryVector vector: [Float], queryIsEmpty: Bool,
+                            modalities: Set<SearchModality>, imageBackgrounds: [[Float]]) -> [Match] {
+        var found: [Match] = []
+        for entry in entries {
+            let hasVideo = entry.record.vectors.contains { $0.modality == .video }
+            for modality in modalities where modality == .images || modality == .audio || modality == .video {
+                if entry.stillImage && modality != .images { continue }
+                if !entry.stillImage && modality == .images { continue }
+                let moments = entry.record.vectors.filter {
+                    MediaScopePolicy.includes(moment: $0.modality, stillImage: entry.stillImage, scope: modality)
+                }
+                let speechAllowed = MediaScopePolicy.includesSpeech(stillImage: entry.stillImage, hasVideo: hasVideo, scope: modality)
+                var best: Match?
+                for moment in moments {
+                    let score: Float
+                    if !queryIsEmpty && modality == .images {
+                        guard let relevant = GemmaPictureRelevance.score(query: vector, image: moment.vector, backgrounds: imageBackgrounds) else { continue }
+                        score = relevant
+                    } else { score = queryIsEmpty ? 0 : cosine(vector, moment.vector) }
+                    if best == nil || score > best!.score { best = Match(clipID: entry.clipID, start: moment.start, end: moment.end, score: score, source: entry.stillImage ? "Indexed picture · Gemma" : (modality == .video ? "Video frame" : "Audio track"), passage: nil, modality: modality) }
+                }
+                if speechAllowed {
+                    for passage in entry.passages {
+                        guard !SensitiveClipPolicy.requiresAuthentication(flags: Detectors.scan(text: passage.text, kind: .text, sourceApp: nil).flags) else { continue }
+                        let score = queryIsEmpty ? 0 : cosine(vector, passage.vector)
+                        if best == nil || score > best!.score { best = Match(clipID: entry.clipID, start: passage.start, end: passage.end, score: score, source: "Speech · " + (hasVideo ? "video" : "audio"), passage: passage.text, modality: modality) }
+                    }
+                }
+                if let best { found.append(best) }
+            }
+        }
+        return found
+    }
+
     /// Explicit bounded batch. Switching models never reads/indexes the clipboard.
     func indexClipboardPictures() {
         guard allowed, prepared, !busy, let store else { return }

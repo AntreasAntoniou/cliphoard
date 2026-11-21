@@ -1238,8 +1238,12 @@ final class ClipStore: ObservableObject {
                 objectWillChange.send()
             }
         }
-        let raw = referenceImageVector
-        guard !raw.isEmpty else { return [] }
+        return Self.rankReferenceImages(queryVector: referenceImageVector, items: items, limit: limit)
+    }
+
+    static func rankReferenceImages(queryVector raw: [Float], items: [ClipItem],
+                                    limit: Int = 24) -> [(ClipItem, Float)] {
+        guard !raw.isEmpty, limit > 0 else { return [] }
 
         let candidates = items.filter {
             $0.kind == .image && !$0.isIndexVetoed

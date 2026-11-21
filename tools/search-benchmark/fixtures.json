@@ -1,0 +1,90 @@
+{
+  "documents": [
+    {"id": "pet-vet", "text": "The tabby needs a booster at the veterinary clinic on Friday."},
+    {"id": "pet-food", "text": "Order wet food and litter for the kittens from the pet shop."},
+    {"id": "dog-walk", "text": "Take the puppy around the park after dinner and bring the lead."},
+    {"id": "cache", "text": "Use Redis with a six-hour expiry to avoid repeatedly computing the expensive response."},
+    {"id": "cache-distractor", "text": "Clear the browser cache after installing the new dashboard stylesheet."},
+    {"id": "python-error", "text": "TypeError: cannot unpack non-iterable NoneType object. Return a tuple from the parser."},
+    {"id": "parking", "text": "Permit holders may leave vehicles in the underground garage across the street."},
+    {"id": "coffee", "text": "Use seventeen grams of coffee and extract the espresso for twenty-eight seconds."},
+    {"id": "tea", "text": "Steep the jasmine leaves for two minutes without boiling the water."},
+    {"id": "train", "text": "The last Edinburgh to London train leaves Waverley at 19:36."},
+    {"id": "plane", "text": "Boarding closes 30 minutes before departure at Gatwick gate 23."},
+    {"id": "rent", "text": "The apartment lease renews in June; transfer the monthly rent by the first."},
+    {"id": "invoice", "text": "Please send the receipt and invoice for the catering deposit before Friday."},
+    {"id": "health", "text": "Physiotherapy stretches for a sprained ankle after running downhill."},
+    {"id": "bread", "text": "Leave the sourdough starter overnight then fold the dough before baking."},
+    {"id": "garden", "text": "Water the basil seedlings every morning and move them to a sunny position."},
+    {"id": "video", "text": "Export the final cut in H.264 with stereo AAC before the screening."},
+    {"id": "network", "text": "Flush the DNS resolver and check why the domain name points to the old server."},
+    {"id": "shell-cat", "text": "Run cat /var/log/system.log to inspect the latest lines in Terminal."},
+    {"id": "category", "text": "Compare the categories for expense reporting and procurement approvals."},
+    {"id": "http-link", "text": "https://example.com/handbook/volunteer-rotas"},
+    {"id": "short-clip", "text": "ok"},
+    {"id": "unicode", "text": "Το γατάκι κοιμάται στον καναπέ."},
+    {"id": "doc-notes", "text": "Keep a copy of these notes for when the next shift arrives."}
+  ],
+  "textQueries": [
+    {"id": "vet", "text": "feline vaccination appointment", "relevant": ["pet-vet"]},
+    {"id": "pet-supplies", "text": "supplies for young cats", "relevant": ["pet-food"]},
+    {"id": "walk", "text": "taking a dog on a leash", "relevant": ["dog-walk"]},
+    {"id": "memoize", "text": "memoize server responses with a time to live", "relevant": ["cache"]},
+    {"id": "traceback", "text": "cannot unpack non-iterable", "relevant": ["python-error"]},
+    {"id": "parking", "text": "where can I park my car", "relevant": ["parking"]},
+    {"id": "espresso", "text": "espresso", "relevant": ["coffee"]},
+    {"id": "train", "text": "last train to London", "relevant": ["train"]},
+    {"id": "rental", "text": "when is the housing payment due", "relevant": ["rent"]},
+    {"id": "receipt", "text": "proof of payment for food service", "relevant": ["invoice"]},
+    {"id": "injury", "text": "rehab exercises after hurting my ankle", "relevant": ["health"]},
+    {"id": "bread", "text": "fermenting dough overnight", "relevant": ["bread"]},
+    {"id": "dns", "text": "hostname resolution changed after migration", "relevant": ["network"]},
+    {"id": "unicode", "text": "γατάκι", "relevant": ["unicode"]},
+    {"id": "link", "text": "volunteer-rotas", "relevant": ["http-link"]},
+    {"id": "absent", "text": "underwater volcanic eruption", "relevant": []}
+  ],
+  "pictures": [
+    {"id": "cat-close", "file": "chelsea.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/chelsea.png", "sha256": "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb"},
+    {"id": "cats-sofa", "file": "cats.png", "url": "https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/coco_sample.png", "sha256": "cf6f3c4befa148732c7453e0de5afab00f682427435fead2d88b07a9615cdac2"},
+    {"id": "dog", "file": "dog.jpg", "url": "https://raw.githubusercontent.com/pytorch/hub/master/images/dog.jpg", "sha256": "f3f87bb8ab3c26c7ecfd3ac60421d7f32b0503d1d6c5baf8bac42ed93d86351a"},
+    {"id": "bridge", "file": "GoldenGate.png", "url": "https://raw.githubusercontent.com/google-gemma/cookbook/main/apps/sample-data/GoldenGate.png", "sha256": "ff6b23c20b29e03631d5b27590abb7fd89f2998f08227aee21d58a491346b85b"},
+    {"id": "tower", "file": "namsan.png", "url": "https://raw.githubusercontent.com/google-gemma/cookbook/main/apps/sample-data/namsan.png", "sha256": "1806f6ebdaeeb2be326623f30d2716956aaa3149a6cae565e3753bd798e009a1"},
+    {"id": "kitchen", "file": "kitchen_painting.jpg", "url": "https://raw.githubusercontent.com/google-gemma/cookbook/main/apps/sample-data/kitchen_painting.jpg", "sha256": "fe4499f5da92938ab3dd7fd1eb6c8ac24df650c317982f6affa8778702b3aeed"},
+    {"id": "coffee", "file": "coffee.png", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/coffee.png", "sha256": "cc02f8ca188b167c775a7101b5d767d1e71792cf762c33d6fa15a4599b5a8de7"},
+    {"id": "rocket", "file": "rocket.jpg", "url": "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/rocket.jpg", "sha256": "c2dd0de7c538df8d111e479619b129464d0269d0ae5fd18ca91d33a7fdfea95c"}
+  ],
+  "pictureQueries": [
+    {"id": "cat", "text": "cat", "relevant": ["cat-close", "cats-sofa"]},
+    {"id": "feline", "text": "a pet feline with whiskers", "relevant": ["cat-close", "cats-sofa"]},
+    {"id": "two-cats", "text": "two cats sleeping on a couch", "relevant": ["cats-sofa"]},
+    {"id": "dog", "text": "a dog on grass", "relevant": ["dog"]},
+    {"id": "bridge", "text": "Golden Gate Bridge", "relevant": ["bridge"]},
+    {"id": "coffee", "text": "a cup of coffee", "relevant": ["coffee"]},
+    {"id": "miss-snow", "text": "snowy ski slope", "relevant": []},
+    {"id": "miss-fish", "text": "an underwater jellyfish", "relevant": []},
+    {"id": "miss-bike", "text": "a red bicycle", "relevant": []}
+  ],
+  "speech": [
+    {"id": "cat-voice", "text": "The tabby cat needs a veterinary appointment next Friday."},
+    {"id": "bridge-voice", "text": "We will walk across the bridge before the sun sets."},
+    {"id": "coffee-voice", "text": "Grind the coffee beans and pour hot water over them."}
+  ],
+  "soundQueries": [
+    {"id": "speech-cat", "text": "a person talking about a cat and a veterinarian", "relevant": ["cat-voice"]},
+    {"id": "speech-bridge", "text": "someone describing a walk across a bridge", "relevant": ["bridge-voice"]},
+    {"id": "speech-coffee", "text": "instructions for making coffee", "relevant": ["coffee-voice"]},
+    {"id": "tone", "text": "a high pitched electronic tone", "relevant": ["tone"]},
+    {"id": "sound-absent", "text": "heavy rain and thunder outside", "relevant": []}
+  ],
+  "videos": [
+    {"id": "cat-video", "picture": "cat-close", "audio": "cat-voice"},
+    {"id": "dog-video", "picture": "dog", "audio": "bridge-voice"},
+    {"id": "bridge-video", "picture": "bridge", "audio": "coffee-voice"}
+  ],
+  "videoQueries": [
+    {"id": "frame-cat", "text": "a video showing a cat", "relevant": ["cat-video"]},
+    {"id": "frame-dog", "text": "a white dog standing on grass", "relevant": ["dog-video"]},
+    {"id": "frame-bridge", "text": "a red suspension bridge", "relevant": ["bridge-video"]},
+    {"id": "frame-absent", "text": "an underwater shark", "relevant": []}
+  ]
+}
