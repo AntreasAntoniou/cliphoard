@@ -47,7 +47,9 @@ final class MediaSearchController: ObservableObject {
     enum Failure: Error { case unavailable, changed, tooManyFiles, invalidFile, speechTooLong, unsafeCache }
 
     @Published private(set) var status = "Prepare the local model to search pictures, video and audio."
-    @Published private(set) var busy = false
+    @Published private(set) var busy = false {
+        didSet { if oldValue && !busy { scheduleClipboardPictureIndexing() } }
+    }
     @Published private(set) var preparationTitle: String?
     @Published private(set) var preparationProgress: Double?
     @Published private(set) var preparedSpeechModel: MediaSpeechModel?
@@ -55,6 +57,8 @@ final class MediaSearchController: ObservableObject {
     @Published private(set) var matches: [Match] = []
     @Published private(set) var indexedCount = 0
     @Published private(set) var accessRevision = 0
+    @Published private(set) var clipboardPictureIndexingEnabled: Bool
+    @Published private(set) var indexingClipboardPictures = false
     @Published var preset: MediaSamplingPreset {
         didSet { defaults.set(preset.rawValue, forKey: "mediaSamplingPreset"); cancel(); invalidateSearch() }
     }
@@ -72,13 +76,17 @@ final class MediaSearchController: ObservableObject {
     private weak var store: ClipStore?
     private let defaults: UserDefaults
     private let directory: URL
-    private let assets = GemmaMediaAssets()
+    private let assets: GemmaMediaAssets
     private let embedder = GemmaMediaEmbedder()
     private var imageBackgrounds: [[Float]] = []
     private let transcriber = MediaSpeechTranscriber()
     private var entries: [UUID: Entry] = [:]
     private var operation: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var pictureIndexTask: Task<Void, Never>?
+    private var failedClipboardPictures: Set<UUID> = []
+    /// Non-nil after a picture query is embedded. An empty vector is the browse view.
+    private var clipboardPictureQuery: [Float]?
     private var decoder: MediaAssetDecoder?
     private var observer: AnyCancellable?
     private var epoch = UUID()
@@ -86,19 +94,26 @@ final class MediaSearchController: ObservableObject {
     private var lastQuery: String?
     private(set) var resultContext: String?
     static let clipboardImageSignature = GemmaMediaAssets.signature + "-clipboard-image-v1"
+    private static let clipboardPictureIndexingKey = "gemmaClipboardPictureIndexing"
     private var loaded = false
     private var preparationRequirement: SearchModelRequirement?
     private var activeIndexID: UUID?
 
-    init(store: ClipStore, defaults: UserDefaults = .standard, restorationHooks: RestorationHooks? = nil) {
+    init(store: ClipStore, defaults: UserDefaults = .standard, assets: GemmaMediaAssets = GemmaMediaAssets(),
+         restorationHooks: RestorationHooks? = nil) {
         self.store = store; self.defaults = defaults; self.restorationHooks = restorationHooks
+        self.assets = assets
+        clipboardPictureIndexingEnabled = defaults.bool(forKey: Self.clipboardPictureIndexingKey)
         directory = store.storeDirectory.appendingPathComponent("MediaSearch-v1", isDirectory: true)
         preset = MediaSamplingPreset(rawValue: defaults.string(forKey: "mediaSamplingPreset") ?? "") ?? .balanced
         speechCoverage = MediaSpeechCoverage(rawValue: defaults.string(forKey: "mediaSpeechCoverage") ?? "") ?? .off
         speechModel = MediaSpeechModel(rawValue: defaults.string(forKey: "mediaSpeechModel") ?? "") ?? .turbo
         observer = store.objectWillChange.sink { [weak self] _ in
             // Published sends before assignment. Read authoritative state on the next main turn.
-            Task { @MainActor [weak self] in self?.reconcile() }
+            Task { @MainActor [weak self] in
+                self?.reconcile()
+                self?.scheduleClipboardPictureIndexing()
+            }
         }
     }
 
@@ -123,12 +138,13 @@ final class MediaSearchController: ObservableObject {
         if rememberDeferral, let preparationRequirement { ModelRestorationPreferences.deferPreparation(preparationRequirement, defaults: defaults) }
 
         epoch = UUID(); operation?.cancel(); decoder?.cancel(); decoder = nil
-        searchTask?.cancel(); queryEpoch = UUID(); matches = []; lastQuery = nil
+        pictureIndexTask?.cancel()
+        searchTask?.cancel(); queryEpoch = UUID(); invalidateSearch()
         accessRevision &+= 1
         Task { await transcriber.cancel() }
         // Keep busy until owned work has settled; native inference is not preemptible.
     }
-    private func invalidateSearch() { lastQuery = nil; matches = [] }
+    private func invalidateSearch() { lastQuery = nil; clipboardPictureQuery = nil; matches = [] }
     private func reconcile() {
         guard allowed else {
             cancel(rememberDeferral: false); entries = [:]; indexedCount = 0; loaded = false; prepared = false; preparedSpeechModel = nil
@@ -216,8 +232,8 @@ final class MediaSearchController: ObservableObject {
     static func boundedImage(_ url: URL) throws -> Data {
         try boundedFile(url, maximumBytes: GemmaMediaEmbedder.maximumImageBytes)
     }
-    static func boundedFile(_ url: URL, maximumBytes: Int) throws -> Data {
-        guard maximumBytes > 0, maximumBytes <= 8 * 1024 * 1024 else { throw Failure.invalidFile }
+    nonisolated static func boundedFile(_ url: URL, maximumBytes: Int) throws -> Data {
+        guard maximumBytes > 0, maximumBytes <= GemmaMediaEmbedder.maximumImageBytes + 1024 else { throw Failure.invalidFile }
         guard url.standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL,
               try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw Failure.invalidFile }
         let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
@@ -367,7 +383,7 @@ final class MediaSearchController: ObservableObject {
     func index(urls: [URL]) {
         guard allowed, prepared, !busy, !urls.isEmpty else { return }
         guard urls.count <= 10, entries.count + urls.count <= 100 else { status = "Choose up to 10 files at a time (100 indexed files maximum)."; return }
-        busy = true; searchTask?.cancel(); queryEpoch = UUID(); matches = []; lastQuery = nil
+        busy = true; searchTask?.cancel(); queryEpoch = UUID(); invalidateSearch()
         let ticket = epoch, selectedPreset = preset, coverage = speechCoverage, selectedModel = speechModel
         operation = Task {
             defer { decoder?.cancel(); decoder = nil; busy = false; operation = nil }
@@ -511,7 +527,8 @@ final class MediaSearchController: ObservableObject {
     }
     func clearSearch() {
         searchTask?.cancel(); searchTask = nil; queryEpoch = UUID()
-        lastQuery = nil; resultContext = nil; matches = []
+        resultContext = nil; invalidateSearch()
+        scheduleClipboardPictureIndexing()
     }
     func search(_ query: String, modalities: Set<SearchModality> = [.images, .audio, .video], context: String = "legacy") {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -519,7 +536,7 @@ final class MediaSearchController: ObservableObject {
         let key = context + "#" + modalities.map(\.rawValue).sorted().joined(separator: ",") + "#" + q
         guard key != lastQuery else { return }; lastQuery = key; resultContext = context
         searchTask?.cancel(); queryEpoch = UUID(); let token = queryEpoch, ticket = epoch
-        matches = []
+        clipboardPictureQuery = nil; matches = []
         searchTask = Task {
             do {
                 try await Task.sleep(nanoseconds: 250_000_000); try admit(ticket)
@@ -530,18 +547,10 @@ final class MediaSearchController: ObservableObject {
                 var found = Self.rankEntries(eligible.filter(current), queryVector: vector,
                     queryIsEmpty: q.isEmpty, modalities: modalities, imageBackgrounds: imageBackgrounds)
                 if modalities.contains(.images), let store {
-                    for item in store.items where item.kind == .image && visibleClip(item.id) != nil {
-                        guard let value = item.embeddings[Self.clipboardImageSignature]?.vector, value.count == 768 else { continue }
-                        let score: Float
-                        if q.isEmpty { score = 0 }
-                        else {
-                            guard let relevant = GemmaPictureRelevance.score(query: vector, image: value, backgrounds: imageBackgrounds) else { continue }
-                            score = relevant
-                        }
-                        found.append(Match(clipID: item.id, start: 0, end: 0, score: score, source: "Clipboard picture · Gemma", passage: nil, modality: .images))
-                    }
+                    clipboardPictureQuery = vector
+                    found += store.items.compactMap { clipboardPictureMatch($0, query: vector) }
                 }
-                matches = found.sorted { $0.score == $1.score ? $0.clipID.uuidString < $1.clipID.uuidString : $0.score > $1.score }
+                matches = found.sorted(by: Self.ranksBefore)
             } catch { if token == queryEpoch { status = "Search is unavailable. Prepare the model and try again." } }
         }
     }
@@ -580,42 +589,113 @@ final class MediaSearchController: ObservableObject {
         return found
     }
 
-    /// Explicit bounded batch. Switching models never reads/indexes the clipboard.
+    var clipboardPictureSearchSelected: Bool {
+        let capabilities = SearchPreferences.capabilities(defaults)
+        return capabilities.imageModel == .gemma2
+            && capabilities.requested(.images, mode: SearchPreferences.modality(defaults), pro: allowed)
+    }
+
+    var clipboardPictureIndexCounts: (indexed: Int, eligible: Int) {
+        guard allowed, let store else { return (0, 0) }
+        let pictures = store.items.filter(Self.isVisibleClipboardPicture)
+        return (pictures.filter(Self.hasClipboardPictureVector).count, pictures.count)
+    }
+
+    /// Once enabled, only Gemma picture search resumes the local queue.
     func indexClipboardPictures() {
-        guard allowed, prepared, !busy, let store else { return }
-        let chosen = store.items.filter { $0.kind == .image && visibleClip($0.id) != nil && $0.embeddings[Self.clipboardImageSignature] == nil }.prefix(10)
-        guard !chosen.isEmpty else { status = "All eligible clipboard pictures are indexed."; return }
-        busy = true; cancel(); let ticket = epoch
-        operation = Task { [self] in
-            defer { busy = false; operation = nil }
-            var done = 0
-            for item in chosen {
+        guard allowed, prepared, clipboardPictureSearchSelected else { return }
+        defaults.set(true, forKey: Self.clipboardPictureIndexingKey)
+        clipboardPictureIndexingEnabled = true
+        failedClipboardPictures.removeAll()
+        scheduleClipboardPictureIndexing()
+    }
+
+    func pauseClipboardPictureIndexing() {
+        defaults.set(false, forKey: Self.clipboardPictureIndexingKey)
+        clipboardPictureIndexingEnabled = false
+        pictureIndexTask?.cancel()
+    }
+
+    private var canIndexClipboardPictures: Bool {
+        clipboardPictureIndexingEnabled && clipboardPictureSearchSelected && prepared && !busy
+    }
+
+    private func scheduleClipboardPictureIndexing() {
+        guard pictureIndexTask == nil, canIndexClipboardPictures, let store else { return }
+        let pending = store.items.filter {
+            Self.isVisibleClipboardPicture($0) && !Self.hasClipboardPictureVector($0) && !failedClipboardPictures.contains($0.id)
+        }
+        guard !pending.isEmpty else { return }
+        let ticket = epoch, directory = store.storeDirectory
+        indexingClipboardPictures = true
+        pictureIndexTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer {
+                pictureIndexTask = nil
+                indexingClipboardPictures = false
+                scheduleClipboardPictureIndexing()
+            }
+            for item in pending {
+                guard canIndexClipboardPictures, !Task.isCancelled, ticket == epoch else { break }
+                guard let name = item.payloadFile else { continue }
                 do {
                     let fingerprint = SensitiveClipPolicy.fingerprint(item)
                     try admit(ticket, id: item.id, fingerprint: fingerprint)
-                    guard let filename = item.payloadFile, filename == URL(fileURLWithPath: filename).lastPathComponent else { continue }
-                    let url = store.storeDirectory.appendingPathComponent(filename)
                     let bytes = try await Task.detached(priority: .utility) {
-                        guard url.standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL else { throw Failure.invalidFile }
-                        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-                        guard values.isRegularFile == true else { throw Failure.invalidFile }
-                        let size = values.fileSize ?? 0
-                        guard size > 0, size <= GemmaMediaEmbedder.maximumImageBytes + 1024 else { throw Failure.invalidFile }
-                        guard let value = Crypto.open(try Data(contentsOf: url)), value.count <= GemmaMediaEmbedder.maximumImageBytes else { throw Failure.invalidFile }
-                        return value
+                        try Self.clipboardPictureBytes(directory: directory, name: name)
                     }.value
                     try admit(ticket, id: item.id, fingerprint: fingerprint)
+                    guard canIndexClipboardPictures else { break }
                     let vector = try await embedder.embedImage(bytes)
                     try admit(ticket, id: item.id, fingerprint: fingerprint)
+                    guard canIndexClipboardPictures else { break }
                     guard store.applyGemmaImageVector(vector, to: item) else { throw Failure.unavailable }
-                    done += 1; status = "Indexed \(done) of \(chosen.count) clipboard pictures."
+                    // Update an open query without re-embedding it or clearing its other lanes.
+                    if let query = clipboardPictureQuery, let match = clipboardPictureMatch(item, query: query) {
+                        matches = (matches + [match]).sorted(by: Self.ranksBefore)
+                    }
                 } catch {
-                    if Task.isCancelled || ticket != epoch { break }
-                    status = "Some pictures could not be indexed. Originals are unchanged."
+                    guard !Task.isCancelled, ticket == epoch, canIndexClipboardPictures else { break }
+                    failedClipboardPictures.insert(item.id)
                 }
             }
-            invalidateSearch()
         }
+    }
+
+    private static func isVisibleClipboardPicture(_ item: ClipItem) -> Bool {
+        item.kind == .image && item.payloadFile != nil && !item.isIndexVetoed && !SensitiveClipPolicy.requiresAuthentication(item)
+    }
+
+    private static func hasClipboardPictureVector(_ item: ClipItem) -> Bool {
+        item.embeddings[clipboardImageSignature]?.vector.count == GemmaMediaEmbedder.dimension
+    }
+
+    private nonisolated static func clipboardPictureBytes(directory: URL, name: String) throws -> Data {
+        guard !name.isEmpty, name != ".", name != "..", name == URL(fileURLWithPath: name).lastPathComponent else {
+            throw Failure.invalidFile
+        }
+        let original = directory.appendingPathComponent(name)
+        let thumbnail = directory.appendingPathComponent(original.deletingPathExtension().lastPathComponent + "-thumb.png")
+        for url in [original, thumbnail] {
+            try Task.checkCancellation()
+            // Larger clipboard PNGs may still have the sealed thumbnail created at capture.
+            guard let stored = try? boundedFile(url, maximumBytes: GemmaMediaEmbedder.maximumImageBytes + 1024),
+                  let bytes = Crypto.open(stored), (try? GemmaMediaEmbedder.validateImage(bytes)) != nil else { continue }
+            return bytes
+        }
+        throw Failure.invalidFile
+    }
+
+    private func clipboardPictureMatch(_ item: ClipItem, query: [Float]) -> Match? {
+        guard Self.isVisibleClipboardPicture(item), let vector = item.embeddings[Self.clipboardImageSignature]?.vector,
+              vector.count == GemmaMediaEmbedder.dimension else { return nil }
+        let score = query.isEmpty ? 0 : GemmaPictureRelevance.score(query: query, image: vector, backgrounds: imageBackgrounds)
+        guard let score else { return nil }
+        return Match(clipID: item.id, start: 0, end: 0, score: score, source: "Clipboard picture · Gemma", passage: nil, modality: .images)
+    }
+
+    private static func ranksBefore(_ lhs: Match, _ rhs: Match) -> Bool {
+        lhs.score == rhs.score ? lhs.clipID.uuidString < rhs.clipID.uuidString : lhs.score > rhs.score
     }
 
     static func cosine(_ lhs: [Float], _ rhs: [Float]) -> Float {
@@ -625,6 +705,7 @@ final class MediaSearchController: ObservableObject {
     var clipboardPictureCount: Int { store?.items.filter { $0.embeddings[Self.clipboardImageSignature] != nil }.count ?? 0 }
     func forget() {
         guard allowed, !busy else { return }
+        pauseClipboardPictureIndexing()
         cancel()
         for id in entries.keys { try? FileManager.default.removeItem(at: cacheURL(id)) }
         store?.forgetGemmaImageVectors()

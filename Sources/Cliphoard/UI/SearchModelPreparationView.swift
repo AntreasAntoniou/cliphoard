@@ -146,6 +146,12 @@ struct SearchModelPreparationView: View {
                 }
                 }
             }
+            if includesPictures && settings.imageSearchModel == .gemma2 && media.prepared {
+                let counts = media.clipboardPictureIndexCounts
+                if counts.indexed < counts.eligible {
+                    GemmaClipboardPictureIndexRow(controller: media, indexed: counts.indexed, eligible: counts.eligible)
+                }
+            }
             if requirements.contains(.media), !media.prepared, !media.busy,
                media.status.hasPrefix("Couldn’t") || media.status.hasPrefix("Preparation stopped") {
                 Text(media.status).font(.caption).foregroundStyle(.orange)

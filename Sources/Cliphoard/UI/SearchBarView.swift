@@ -201,7 +201,7 @@ enum SearchControlLabels {
     static func imageDetail(_ model: ImageSearchModel) -> String {
         model == .clip
             ? "Find clipboard pictures by describing them, or by using a similar picture."
-            : "Find pictures with the same model used for audio and video. Choose which pictures to index in Media setup."
+            : "Find pictures with the same model used for audio and video. Enable local clipboard indexing or choose files in Media setup."
     }
 
     static func combinedSummary(_ capabilities: SearchCapabilities, pro: Bool) -> String {

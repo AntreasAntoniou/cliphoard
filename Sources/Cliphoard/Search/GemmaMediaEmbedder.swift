@@ -12,14 +12,14 @@ actor GemmaMediaEmbedder {
     static let maximumAudioFrames = 30 * 16_000
     nonisolated let signature = GemmaMediaAssets.signature
     private var engine: EmbeddingEngine?
-    private var busy = false
+    private var preparing = false
     private var generation: UInt64 = 0
 
     /// Caller must explicitly prepare/download assets first. This method never accesses the network.
     func prepare(modelURL: URL, cacheURL: URL) async throws {
-        guard !busy else { throw Failure.busy }
+        guard !preparing else { throw Failure.busy }
         guard engine == nil else { return }
-        busy = true; defer { busy = false }
+        preparing = true; defer { preparing = false }
         let ticket = generation
         try Task.checkCancellation()
         try GemmaMediaAssets.verify(modelURL)
@@ -72,12 +72,12 @@ actor GemmaMediaEmbedder {
 
     private func compute(_ contents: [Content]) async throws -> [Float] {
         guard let engine else { throw Failure.notPrepared }
-        guard !busy else { throw Failure.busy }
-        busy = true; defer { busy = false }
         let ticket = generation
         try Task.checkCancellation()
         let response: EmbeddingResponse
         do {
+            // The runtime's synchronous, actor-isolated call serializes inference.
+            // A query arriving during one background picture can take the next turn.
             response = try await engine.computeEmbedding(contents: contents,
                 options: EmbeddingOptions(normalize: true, insertSpecialTokens: true,
                                           outputSize: Self.dimension, visionTokensPerImage: 70))

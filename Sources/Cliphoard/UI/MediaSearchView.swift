@@ -63,12 +63,15 @@ struct MediaSearchSettingsView: View {
                     Button("Choose pictures, video or audio…") { controller.chooseFiles() }
                         .disabled(!controller.prepared || controller.busy || !controller.allowed)
                     if controller.busy && controller.preparationTitle == nil { Button("Stop indexing") { controller.cancel() } }
-                    Button("Index next 10 clipboard pictures") { controller.indexClipboardPictures() }
-                        .disabled(!controller.prepared || controller.busy || !controller.allowed)
                     Button("Forget media indexes") { controller.forget() }
-                        .disabled(controller.busy || (controller.indexedCount == 0 && controller.clipboardPictureCount == 0) || !controller.allowed)
+                        .disabled(controller.busy || !controller.allowed ||
+                            (controller.indexedCount == 0 && controller.clipboardPictureCount == 0 && !controller.clipboardPictureIndexingEnabled))
                 }
-                Text("Gemma picture search uses chosen pictures and the clipboard pictures you explicitly index here. CLIP keeps its separate clipboard index. Selecting a model never downloads or indexes files.").font(.caption).foregroundStyle(.secondary)
+                if controller.prepared && controller.clipboardPictureSearchSelected {
+                    let counts = controller.clipboardPictureIndexCounts
+                    GemmaClipboardPictureIndexRow(controller: controller, indexed: counts.indexed, eligible: counts.eligible)
+                }
+                Text("Enable clipboard indexing to process existing and new clipboard pictures on this Mac while Gemma picture search is selected. Choose external files separately.").font(.caption).foregroundStyle(.secondary)
                 Text(controller.status).font(.caption)
                 Text("\(controller.indexedCount) indexed files. Original files remain where they are. Up to 10 files per batch, 100 indexed files, 2 GB per video/audio file, 6 hours and 4K; pictures up to 8 MB. Long media is sampled across its full duration, with at most 120 windows per track. Sampling can miss brief events. Results rank the closest moments; they are not guaranteed matches.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -97,6 +100,34 @@ struct MediaSearchSettingsView: View {
         case .balanced: return "Video: 3 frames across 3 seconds every 30 seconds. Audio: 10 seconds every 30 seconds."
         case .detailed: return "Video: 3 frames across 3 seconds every 10 seconds. Audio: 30-second windows."
         }
+    }
+}
+
+struct GemmaClipboardPictureIndexRow: View {
+    @ObservedObject var controller: MediaSearchController
+    let indexed: Int
+    let eligible: Int
+
+    var body: some View {
+        HStack {
+            if controller.indexingClipboardPictures {
+                ProgressView().controlSize(.small)
+            }
+            Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Spacer()
+            if controller.clipboardPictureIndexingEnabled {
+                Button("Pause indexing", action: controller.pauseClipboardPictureIndexing)
+            } else {
+                Button("Index clipboard pictures", action: controller.indexClipboardPictures)
+                    .help("Index existing and new clipboard pictures on this Mac while Gemma picture search is selected.")
+            }
+        }
+    }
+
+    private var message: String {
+        if controller.indexingClipboardPictures { return "Indexing clipboard pictures · \(indexed) of \(eligible) ready" }
+        if eligible == 0 { return "Gemma is ready for clipboard pictures." }
+        return "Gemma · \(indexed) of \(eligible) clipboard pictures indexed"
     }
 }
 
