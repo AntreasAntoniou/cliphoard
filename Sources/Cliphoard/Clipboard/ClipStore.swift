@@ -1877,6 +1877,114 @@ final class ClipStore: ObservableObject {
         Feedback.playCapture()
     }
 
+    /// Add multiple clips in a single atomic batch (multi-file copy or folder load).
+    /// Preserves exact `incoming` order (index 0 lands newest), deduplicates by signature,
+    /// optionally merges a folder tag onto both new and existing clips, commits in one
+    /// SQLite transaction, and plays capture feedback once.
+    @discardableResult
+    func addBatch(
+        _ incoming: [ClipItem],
+        mergeTag: String? = nil,
+        bumpExisting: Bool = true,
+        playSound: Bool = true
+    ) -> FolderLoader.BatchLoadResult {
+        guard !incoming.isEmpty else {
+            return FolderLoader.BatchLoadResult(added: 0, updated: 0, deduplicated: 0, trimmed: 0)
+        }
+        let normalizedTag = mergeTag.flatMap { ClipItem.normalizedUserTags([$0]).first }
+        var lookup: [String: ClipItem] = [:]
+        lookup.reserveCapacity(items.count + incoming.count)
+        for existing in items where lookup[existing.signature] == nil {
+            lookup[existing.signature] = existing
+        }
+
+        let latestUnpinned = items.lazy.filter { !$0.pinned }.map(\.lastUsedAt).max() ?? .distantPast
+        let step = 0.0001 // 0.1 ms between batch items so order is exact without pushing into the future
+        let minAnchor = latestUnpinned.addingTimeInterval(Double(incoming.count) * step + 0.001)
+        let anchor = max(Date(), minAnchor)
+        var added = 0
+        var updated = 0
+        var deduplicated = 0
+        var newItems: [ClipItem] = []
+        var metaUpdated: [ClipItem] = []
+        var tagUpdated: [ClipItem] = []
+        var newestItem: ClipItem?
+
+        for (idx, item) in incoming.enumerated() {
+            item.userTags = ClipItem.normalizedUserTags(item.userTags)
+            let stamp = anchor.addingTimeInterval(-Double(idx) * step)
+            if let existing = lookup[item.signature] {
+                deduplicated += 1
+                if let tag = normalizedTag, !existing.userTags.contains(tag) {
+                    if !safeMode {
+                        removeFromUserTagIndex(existing)
+                        existing.userTags = ClipItem.normalizedUserTags(existing.userTags + [tag])
+                        addToUserTagIndex(existing)
+                        tagUpdated.append(existing)
+                        updated += 1
+                    }
+                }
+                if bumpExisting {
+                    existing.lastUsedAt = stamp
+                    metaUpdated.append(existing)
+                }
+                if newestItem == nil { newestItem = existing }
+                continue
+            }
+
+            if let tag = normalizedTag, !item.userTags.contains(tag) {
+                item.userTags = ClipItem.normalizedUserTags(item.userTags + [tag])
+            }
+            let verdict = Detectors.scan(text: SemanticRanker.searchText(item),
+                                         kind: item.kind, sourceApp: item.sourceApp)
+            item.flags = verdict.flags
+            item.shape = verdict.shape
+            if Detectors.isSensitiveSource(item.sourceApp) { item.flags.insert(.quarantined) }
+
+            if item.isIndexVetoed {
+                item.embeddings = [:]
+            } else if DeepSearch.level != .off && ClipIndexer.isStale(item) {
+                ClipIndexer.index(item)
+            }
+            item.createdAt = stamp
+            item.lastUsedAt = stamp
+            lookup[item.signature] = item
+            newItems.append(item)
+            if newestItem == nil { newestItem = item }
+            added += 1
+        }
+
+        if !newItems.isEmpty {
+            items.insert(contentsOf: newItems, at: 0)
+        }
+        let beforeTrim = items.count
+        trim()
+        let trimmed = max(0, beforeTrim - items.count)
+        sortStable()
+
+        pruneTagIndexToItems()
+        for item in newItems { addToTagIndex(item) }
+        pruneUserTagIndexToItems()
+        for item in newItems { addToUserTagIndex(item) }
+        if let newestItem { lastAddedID = newestItem.id }
+
+        if safeMode {
+            unsavedClipCount += newItems.count
+        } else if !newItems.isEmpty || !metaUpdated.isEmpty || !tagUpdated.isEmpty {
+            _ = db?.transaction {
+                for item in newItems { _ = db?.insert(item) }
+                for item in metaUpdated { db?.updateMeta(item) }
+                for item in tagUpdated { _ = db?.updateUserTags(item) }
+            }
+        }
+
+        if newItems.contains(where: { $0.kind == .image }) { scheduleImageUnderstanding() }
+        if !newItems.isEmpty, EmbedderProvider.active is GemmaTextEmbedder { reindexStale() }
+        objectWillChange.send()
+        if playSound && (added > 0 || bumpExisting) { Feedback.playCapture() }
+        return FolderLoader.BatchLoadResult(added: added, updated: updated, deduplicated: deduplicated, trimmed: trimmed)
+    }
+
     /// Entries pre-classified under a preset tag — O(1) lookup, no dot products.
     func items(taggedWith tagID: Int) -> [ClipItem] { tagIndex[tagID] ?? [] }
 

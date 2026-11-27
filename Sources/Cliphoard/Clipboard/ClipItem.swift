@@ -326,10 +326,32 @@ final class ClipItem: Codable, Identifiable {
         }
     }
 
+    /// All file paths carried by a `.file` clip (single path for standard clips,
+    /// newline-separated absolute paths for grouped multi-file clips). Returns empty
+    /// when `filePath` is absent so missing-path safety guards stay strict.
+    var filePaths: [String] {
+        guard kind == .file, let primary = filePath, !primary.isEmpty else { return [] }
+        if text.contains("\n") {
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            if lines.count > 1, lines.allSatisfy({ $0.hasPrefix("/") }) { return lines }
+        }
+        return [primary]
+    }
+
+    var fileDisplayLabel: String {
+        let paths = filePaths
+        guard let first = paths.first else { return (filePath as NSString?)?.lastPathComponent ?? "File" }
+        let name = (first as NSString).lastPathComponent
+        return paths.count > 1 ? "\(name) (+\(paths.count - 1) more)" : name
+    }
+
     var characterCountLabel: String {
         switch kind {
         case .image: return "Image"
-        case .file:  return (filePath as NSString?)?.lastPathComponent ?? "File"
+        case .file:
+            let paths = filePaths
+            if paths.count > 1 { return "\(paths.count) files" }
+            return (filePath as NSString?)?.lastPathComponent ?? "File"
         case .color: return colorHex ?? "Color"
         default:
             let n = characterCountMemo ?? text.count
@@ -355,7 +377,10 @@ final class ClipItem: Codable, Identifiable {
         // is the field that actually persists. Preferring it makes a fresh item and a
         // reloaded one agree — which is the only property a dedup key needs.
         case .image: return "img:" + (payloadFile ?? imageHash ?? text)
-        case .file:  return "file:" + (filePath ?? text)
+        case .file:
+            let paths = filePaths
+            if paths.count > 1 { return "file:" + paths.joined(separator: "\n") }
+            return "file:" + (filePath ?? text)
         case .color: return "color:" + (colorHex ?? text)
         default:     return "text:" + text
         }

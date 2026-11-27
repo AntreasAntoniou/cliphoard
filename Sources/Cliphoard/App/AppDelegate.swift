@@ -269,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = statusMenu
         menu.removeAllItems()
         menu.addItem(withTitle: "Open Cliphoard  (⌃⌥⌘V)", action: #selector(toggle), keyEquivalent: "")
+        menu.addItem(withTitle: "Load Folder…", action: #selector(loadFolderIntoCliphoard), keyEquivalent: "")
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         let captureItem = menu.addItem(withTitle: CaptureState.shared.actionTitle,
                                       action: #selector(toggleCapture), keyEquivalent: "")
@@ -342,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         model.onCopy = { [weak self] item in self?.copyToClipboard(item) }
         model.onFileVerb = { [weak self] item, verb in self?.perform(verb, on: item) }
+        model.onLoadFolder = { [weak self] in self?.loadFolderIntoCliphoard() }
         model.onSettingsChange = { [weak self] showing in
             if showing { self?.presentSettings() } else { self?.dismissSettings() }
         }
@@ -731,13 +733,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `monitor.suppressOwnWrite()` must stay AFTER the write and behind the success guard —
     /// it records the actual post-write `changeCount`, and without it `poll()` captures
     /// Cliphoard's own write straight back as a new text clip of the path.
+    @objc private func loadFolderIntoCliphoard() {
+        guard let summary = FolderLoaderUI.pickAndLoad(store: store, model: model) else { return }
+        if !isVisible { show() }
+        pasteStatus.noticeMessage = summary
+    }
+
     private func copyPath(_ item: ClipItem) {
-        guard let path = item.filePath, !path.isEmpty else {
+        let paths = item.filePaths
+        let pathText = paths.count > 1 ? paths.joined(separator: "\n") : (item.filePath ?? "")
+        guard !pathText.isEmpty else {
             pasteStatus.noticeMessage = FileClipAction.missingMessage(path: item.filePath)
             Feedback.playFailure()
             return
         }
-        let outcome = Paster.writePath(path)
+        let outcome = Paster.writePath(pathText)
         guard outcome.succeeded else {
             // See `commit`: nothing was written, so stay open and say so.
             pasteStatus.blockedMessage = Self.failureMessage(for: outcome)

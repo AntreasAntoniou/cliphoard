@@ -156,7 +156,9 @@ struct ClipDetailView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text(item.kind == .file ? (item.filePath ?? item.text) : item.text)
+                    Text(item.kind == .file
+                         ? (item.filePaths.isEmpty ? (item.filePath ?? item.text) : item.filePaths.joined(separator: "\n"))
+                         : item.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -238,7 +240,10 @@ struct ClipDetailView: View {
                 metadataRow("Uses", "\(item.useCount)")
                 metadataRow("Pinned", item.pinned ? "Yes" : "No")
                 if item.kind == .file {
-                    metadataRow("Path", item.filePath ?? "—")
+                    if item.filePaths.count > 1 {
+                        metadataRow("Files", "\(item.filePaths.count) files")
+                    }
+                    metadataRow(item.filePaths.count > 1 ? "First path" : "Path", item.filePath ?? "—")
                     if let reason = FileClipAction.unavailableReason(path: item.filePath) {
                         metadataRow("Status", "Missing — \(reason). Copy Path still works.")
                     }

@@ -595,13 +595,18 @@ struct ClipCardView: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5))
             }
         case .file:
+            let paths = item.filePaths
+            let firstName = (paths.first as NSString?)?.lastPathComponent
+                ?? (item.filePath as NSString?)?.lastPathComponent ?? "File"
             VStack(spacing: 8) {
-                Image(systemName: "doc.fill")
+                Image(systemName: paths.count > 1 ? "doc.on.doc.fill" : "doc.fill")
                     .font(.system(size: 34))
                     .foregroundStyle(.secondary)
-                Text((item.filePath as NSString?)?.lastPathComponent ?? "File")
+                Text(paths.count > 1
+                     ? "\(firstName)\n+\(paths.count - 1) more file\(paths.count - 1 == 1 ? "" : "s")"
+                     : firstName)
                     .font(.system(size: 12))
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 8)
             }

@@ -809,7 +809,7 @@ struct ContentView: View {
         switch item.kind {
         case .color: return item.colorHex ?? "Color"
         case .image: return "Image"
-        case .file:  return (item.filePath as NSString?)?.lastPathComponent ?? "File"
+        case .file:  return item.fileDisplayLabel
         default:     return item.preview
         }
     }
@@ -970,6 +970,15 @@ struct ContentView: View {
                     Label("Shortcuts", systemImage: "questionmark.circle")
                         .font(.system(size: 10))
                 }.menuStyle(.borderlessButton).fixedSize()
+                Button {
+                    model.onLoadFolder?()
+                } label: {
+                    Label("Load Folder…", systemImage: "folder.badge.plus")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Choose a folder and load its files into Cliphoard")
                 Spacer()
                 // Count what is on screen, not what the model holds — with a
                 // signal filter on, those differ.

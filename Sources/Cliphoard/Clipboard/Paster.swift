@@ -79,9 +79,11 @@ enum Paster {
             return pb.writeObjects([pbItem]) ? .wrote : .pasteboardRefused
 
         case .file:
-            guard let path = item.filePath else { return .payloadUnreadable }
+            let paths = item.filePaths
+            guard !paths.isEmpty else { return .payloadUnreadable }
             pb.clearContents()
-            return pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
+            let urls = paths.map { URL(fileURLWithPath: $0) as NSURL }
+            return pb.writeObjects(urls)
                 ? .wrote : .pasteboardRefused
 
         default:

@@ -161,6 +161,7 @@ final class AppSettings: ObservableObject {
     }
     @Published var launchAtLogin: Bool { didSet { LoginItem.set(launchAtLogin) } }
     @Published var activateOnSummon: Bool { didSet { UserDefaults.standard.set(activateOnSummon, forKey: "activateOnSummon") } }
+    @Published var splitMultiFileCopies: Bool { didSet { FolderLoader.splitMultiFileCopies = splitMultiFileCopies } }
     /// Turning this ON schedules the pass immediately, so the setting takes effect while
     /// the user is still looking at it. Turning it OFF stops FUTURE recognition but does
     /// not erase what was already read — that is what "Forget" is for, and PRIVACY.md
@@ -310,6 +311,7 @@ final class AppSettings: ObservableObject {
         historyLimit = store.historyLimit
         launchAtLogin = LoginItem.enabled
         activateOnSummon = UserDefaults.standard.bool(forKey: "activateOnSummon")
+        splitMultiFileCopies = FolderLoader.splitMultiFileCopies
         // The ALLOWED value, not the stored preference: the preference defaults to ON for an
         // untouched install, and a free build showing that switch on would be describing work
         // it does not do.
@@ -447,6 +449,7 @@ struct SettingsView: View {
     /// same reason: the opened file's preview must survive a re-render while it is read.
     @StateObject private var archiveModel = ArchiveModel()
     @StateObject private var excludedApps = ExcludedAppsSettings()
+    @State private var folderLoadStatus: String?
     /// Shared download and local preparation status for both distribution editions.
     @ObservedObject private var embedderState = EmbedderState.shared
 #if APP_STORE
@@ -476,6 +479,25 @@ struct SettingsView: View {
                          : "Off (recommended): the bar floats over your work without taking over — your current app keeps its focus and menu bar, and pasting back is faster. Turn this on only if the search field won't accept typing on your setup.")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                    Toggle("Copy multiple files as separate cards", isOn: $settings.splitMultiFileCopies)
+                    Text("On: copying multiple files in Finder creates one searchable, pasteable card per file (up to 256 files). Off: keeps multi-file copies together as a single grouped clip.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Text("Load folder into Cliphoard").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Choose Folder…") {
+                            if let summary = FolderLoaderUI.pickAndLoad(store: store, model: model) {
+                                folderLoadStatus = summary
+                            }
+                        }.controlSize(.small)
+                    }
+                    if let folderLoadStatus {
+                        Text(folderLoadStatus)
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Divider()
                     HStack {
                         Text("Quit Cliphoard").foregroundStyle(.secondary)

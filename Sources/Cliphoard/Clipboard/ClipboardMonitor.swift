@@ -231,24 +231,31 @@ final class ClipboardMonitor {
             return
         }
 
-        guard let item = capture(from: pb) else {
+        let items = captureAll(from: pb)
+        guard !items.isEmpty else {
             DebugLog.write("  → skipped (no readable content)")
             return
         }
-        item.sourceApp = NSWorkspace.shared.frontmostApplication?.localizedName
-        DebugLog.write("  → captured \(item.kind.rawValue)")
-        // A screenshot arrives with `public.heic` alone on pasteboard item 0, which WebKit
-        // will not expose to JavaScript — so pasting into a Safari Web App (Messenger) does
-        // nothing. Queue a web-safe rewrite for the next settled tick. See WebPaste.
-        // Checked FIRST so a user who has turned it off pays nothing — not the type scan, not
-        // the image read. On by default from 1.0.0; see WebPaste.isEnabled for the trade.
-        if WebPaste.isEnabled,
-           item.kind == .image,
-           WebPaste.needsWebSafeCopy(types: types),
-           let image = pb.readImage() {
-            pendingWebSafe = (changeCount: count, image: image)
+        let sourceName = NSWorkspace.shared.frontmostApplication?.localizedName
+        for item in items { item.sourceApp = sourceName }
+        if items.count == 1, let item = items.first {
+            DebugLog.write("  → captured \(item.kind.rawValue)")
+            // A screenshot arrives with `public.heic` alone on pasteboard item 0, which WebKit
+            // will not expose to JavaScript — so pasting into a Safari Web App (Messenger) does
+            // nothing. Queue a web-safe rewrite for the next settled tick. See WebPaste.
+            // Checked FIRST so a user who has turned it off pays nothing — not the type scan, not
+            // the image read. On by default from 1.0.0; see WebPaste.isEnabled for the trade.
+            if WebPaste.isEnabled,
+               item.kind == .image,
+               WebPaste.needsWebSafeCopy(types: types),
+               let image = pb.readImage() {
+                pendingWebSafe = (changeCount: count, image: image)
+            }
+            store.add(item)
+        } else {
+            DebugLog.write("  → captured \(items.count) files")
+            store.addBatch(items, mergeTag: nil, bumpExisting: true, playSound: true)
         }
-        store.add(item)
     }
 
     /// Pure decision for whether a poll should drop the current pasteboard
@@ -266,27 +273,39 @@ final class ClipboardMonitor {
         return types.contains(where: privateTypes.contains)
     }
 
-    /// Turn the current pasteboard contents into a `ClipItem`, prioritising
-    /// file > image > text. Parameterised over `PasteboardReading` so tests can
-    /// exercise it against a fake; production passes `NSPasteboard.general`.
-    /// `internal` (not `private`) so `@testable` capture tests can drive it.
-    func capture(from pb: PasteboardReading) -> ClipItem? {
+    /// Turn the current pasteboard contents into one or more `ClipItem`s, prioritising
+    /// file > image > text. Multi-file copies become individual `.file` clips when
+    /// `splitMultiFile` is `true`, or one grouped `.file` clip when `false`.
+    func captureAll(from pb: PasteboardReading,
+                    splitMultiFile: Bool = FolderLoader.splitMultiFileCopies) -> [ClipItem] {
         // 1. Files take priority — drag/copy of Finder items.
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let url = urls.first, url.isFileURL {
-            let item = ClipItem(kind: .file, text: url.path)
-            item.filePath = url.path
-            return item
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            var seen: Set<String> = []
+            var paths: [String] = []
+            for url in urls where url.isFileURL {
+                let path = url.path
+                guard !path.isEmpty, seen.insert(path).inserted else { continue }
+                paths.append(path)
+                if paths.count >= FolderLoader.maxCopiedFiles { break }
+            }
+            if !paths.isEmpty {
+                if splitMultiFile && paths.count > 1 {
+                    return paths.map { FolderLoader.makeFileClip(path: $0, sourceApp: nil) }
+                }
+                if let grouped = FolderLoader.makeGroupedFileClip(paths: paths, sourceApp: nil) {
+                    return [grouped]
+                }
+            }
         }
 
         // 2. Images.
         if let image = pb.readImage(), pb.canReadObject(forClasses: [NSImage.self], options: nil) {
             let item = ClipItem(kind: .image, text: "Image \(Int(image.size.width))×\(Int(image.size.height))")
             // If we can't persist the image, the clip would be unpastable — drop it.
-            guard let persisted = persistImage(image) else { return nil }
+            guard let persisted = persistImage(image) else { return [] }
             item.payloadFile = persisted.file
             item.imageHash = persisted.hash
-            return item
+            return [item]
         }
 
         // 3. Text (and styled text).
@@ -295,10 +314,17 @@ final class ClipboardMonitor {
             let item = ClipItem(kind: kind, text: string)
             if kind == .color { item.colorHex = string.trimmingCharacters(in: .whitespaces) }
             if let rtf = pb.data(forType: .rtf) { item.rtf = rtf }
-            return item
+            return [item]
         }
 
-        return nil
+        return []
+    }
+
+    /// Turn the current pasteboard contents into a single `ClipItem`, prioritising
+    /// file > image > text. Parameterised over `PasteboardReading` so tests can
+    /// exercise it against a fake; production `poll()` uses `captureAll(from:)`.
+    func capture(from pb: PasteboardReading) -> ClipItem? {
+        captureAll(from: pb, splitMultiFile: false).first
     }
 
     /// Persist the image as a SEALED (`enc1:`-marked AES-GCM) PNG named

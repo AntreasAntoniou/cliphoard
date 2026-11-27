@@ -88,6 +88,8 @@ final class PanelViewModel: ObservableObject {
 
     /// Invoked to run a file verb (Open / Reveal in Finder / Copy Path) on a `.file` clip.
     var onFileVerb: ((ClipItem, FileVerb) -> Void)?
+    /// Invoked to pick a folder and load its files into Cliphoard.
+    var onLoadFolder: (() -> Void)?
 
     /// The `clickCount` of the mouse-down that is about to become a tap.
     ///
