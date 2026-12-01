@@ -120,6 +120,12 @@ plutil -lint "$EXPANDED" >/dev/null
     --profile-plist "$PROFILE_PLIST" --intended-entitlements "$EXPANDED" \
     --bundle-id "$BUNDLE_ID" --team-id "$TEAM_ID"
 cp "$MAS_PROFILE" "$APP/Contents/embedded.provisionprofile"
+chmod -R u+w "$APP"
+xattr -cr "$APP"
+if xattr -r "$APP" | grep -q "com.apple.quarantine"; then
+    echo "ERROR: com.apple.quarantine extended attribute still present in $APP" >&2
+    exit 11
+fi
 
 codesign --force --timestamp --sign "$MAS_APP_IDENTITY" "$APP/Contents/Frameworks/libCLiteRTLM_mac.dylib"
 codesign --force --timestamp --sign "$MAS_APP_IDENTITY" --entitlements "$EXPANDED" "$APP"
